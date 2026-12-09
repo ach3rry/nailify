@@ -1,0 +1,71 @@
+{
+  "config": {
+    "source": "sunflower",
+    "target": "nailong-laugh",
+    "solver": "multiscale",
+    "animation": "soft",
+    "side": 32,
+    "frames": 8,
+    "crop": "top",
+    "seed": 12345,
+    "motion_weight": 0.1,
+    "sweeps": 8,
+    "close_loop": true
+  },
+  "inputs": {
+    "source": "5e655f07e0d1a940598dcee2aae97edde44b516a98d8065427f807112e25e9b6",
+    "target": "5bca948e82a0f24518a9528573c862aab286b97bb6100060209caa2c16ff871b"
+  },
+  "target_frame_indices": [
+    0,
+    12,
+    24,
+    36,
+    48,
+    60,
+    72,
+    85
+  ],
+  "durations_ms": [
+    600,
+    600,
+    600,
+    600,
+    600,
+    600,
+    650,
+    50
+  ],
+  "width": 32,
+  "height": 32,
+  "created": "2026-12-09T10:01:25.984753+00:00",
+  "nailify_commit": null,
+  "solver_sha256": "75226c975320b23d32f62a9e5bc9aa8c2ecea3b2415b997c14ce420498a31385",
+  "animation_sha256": "4c3ccd02a76baefdfe4d6bc6e9d9c3cff0d1543b66d94e430390a4cef259257c",
+  "exporter_sha256": "1a3c4749a75dcdecd8f1ca4085b428a6f628c30ab08c0a0a9d2b704b3d2e4981",
+  "parent": null,
+  "solve_seconds": 2.3668503999997483,
+  "assignment_sha256": "6595e817b19ea5babe4f0d841e0162b933e3f2a423a4c69de9a991584b65bea8",
+  "render_seconds": 0.39861460000065563,
+  "output": {
+    "laugh": {
+      "bytes": 294570,
+      "frames": 161,
+      "duration_ms": 4390,
+      "min_delay_ms": 20
+    },
+    "roundtrip": {
+      "bytes": 630739,
+      "frames": 332,
+      "duration_ms": 8950,
+      "min_delay_ms": 20
+    }
+  },
+  "export_seconds": 0.0771113000000696,
+  "benchmark": {
+    "commit": null,
+    "expected_commit": "bd4912de0ed5ec08ee0349cef165efb8861185d6",
+    "package_sha256": "8218f5c4f6329e43c6519597bf95c31a958a6bb1c6f31b58905658e687e0cc11"
+  },
+  "status": "完成"
+}

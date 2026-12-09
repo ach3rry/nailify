@@ -1,0 +1,7 @@
+{% for id,job in jobs %}
+<div class="job" data-active="{{ 1 if not job.error and not job.result else 0 }}">
+<strong>任务 {{id}}</strong><ol class="steps">{% for step in job.steps %}
+<li class="{{'failed' if job.error and step==job.current else 'now' if step==job.current else 'done' if loop.index0 < job.steps.index(job.current) else ''}}">{{step}}</li>
+{% endfor %}</ol>
+{% if job.error %}<p role="alert">失败 · {{job.error}}</p>{% elif job.result %}<a target="_blank" rel="noopener" href="{{url_for('viewer',name=job.result+'/run.json')}}">查看实验记录 ↗</a>{% endif %}</div>
+{% else %}<p>暂无任务。运行实验后，这里会显示各阶段进度。</p>{% endfor %}

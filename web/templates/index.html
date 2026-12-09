@@ -1,0 +1,57 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Nailify 本地实验工作台</title><link rel="stylesheet" href="{{url_for('static',filename='style.css')}}">
+<header class="mast"><a class="brand" href="#samples"><i aria-hidden="true"></i>Nailify</a><span>像素动画实验室</span></header><main>
+<nav><a href="#samples">样例结果</a><a href="#run">运行实验</a><a href="#scores">性能汇总</a><a href="#assets">素材与算法</a></nav>
+{% for msg in get_flashed_messages() %}<p role="status">{{msg}}</p>{% endfor %}
+{% macro csrf() %}<input type="hidden" name="token" value="{{session.token}}">{% endmacro %}
+{% macro select(name, choices, default) %}<select name="{{name}}">{% for v in choices %}<option {% if v==default %}selected{% endif %}>{{v}}</option>{% endfor %}</select>{% endmacro %}
+{% macro hint(t) %}<button class="hint" type="button" aria-label="{{t}}">?<span role="tooltip">{{t}}</span></button>{% endmacro %}
+{% macro metric(k,v) %}<div><dt>{{k}}</dt><dd>{{v}}</dd></div>{% endmacro %}
+{% macro picker(k, label, choices, initial, kind) %}
+<div class="picker"><label>{{label}}<select name="{{k}}">{% for id,path in choices.items() %}<option value="{{id}}" data-url="{{url_for('media',name=kind+'/'+id+'/'+path.name)}}" {% if id==initial %}selected{% endif %}>{{id}}</option>{% endfor %}</select></label><img alt="{{label}}预览" hidden></div>
+{% endmacro %}
+<section id="samples"><div class="heading"><h1>实验画廊 {{hint("筛选原图，勾选两次实验，再点击同时播放即可从头对照动画。")}}</h1><a class="primary" href="#run">＋ 运行实验</a></div><div class="toolbar"><form method="get"><label>原图 <select name="source"><option value="">全部</option>{% for s in sources %}<option {% if s==selected %}selected{% endif %}>{{s}}</option>{% endfor %}</select></label><button>筛选</button></form>
+<button type="button" id="compare">同时播放所选两项</button><button type="button" id="reset">显示全部实验</button><span id="message" role="status"></span></div>
+<div class="grid">{% for key,r,m in items %}<article>{% if r.output %}<label><input type="checkbox" class="compare"> 加入对照</label>{% endif %}<h3>{{r.config.source}} · {{r.config.solver}} / {{r.config.animation}}</h3><p>{{r.config.target}} · {{r.width}}×{{r.height}} · {{r.config.frames}} 个目标帧 · {{r.status}}</p>
+{% if r.output %}<div class="filmstrip">
+{% if r.config.source in sources %}<figure><img class="source" loading="lazy" src="{{url_for('media',name='sources/'+r.config.source+'/'+sources[r.config.source].name)}}" alt="{{r.config.source}} 原图"><figcaption>原图</figcaption></figure>{% endif %}
+<figure><img class="playback" loading="lazy" src="{{url_for('media',name=key+'/roundtrip.gif')}}" alt="每轮回到原图"><figcaption>动画预览</figcaption></figure></div><p><a target="_blank" rel="noopener" href="{{url_for('media',name=key+'/laugh.gif')}}">笑动作 GIF</a> · <a target="_blank" rel="noopener" href="{{url_for('media',name=key+'/roundtrip.gif')}}">往返 GIF</a></p><dl class="metrics">{{metric('目标动作时长',(r.durations_ms|sum) ~ ' ms')}}{{metric('笑动作时长',r.output.laugh.duration_ms ~ ' ms')}}{{metric('最短帧延迟',r.output.laugh.min_delay_ms ~ ' ms')}}</dl>{% endif %}
+{% if m %}<dl class="metrics quality">{{metric('SSIM ↑','%.4f'|format(m.ssim))}}{{metric('RGB MSE ↓','%.1f'|format(m.rgb_mse))}}{{metric('累计移动 ↓','%.2f px'|format(m.cumulative_mean_move_pixels))}}</dl><a target="_blank" rel="noopener" href="{{url_for('viewer',name=key+'/metrics.json')}}">完整评测</a>{% endif %}
+<a target="_blank" rel="noopener" href="{{url_for('viewer',name=key+'/run.json')}}">实验记录</a>{% if key in parents %} · <a target="_blank" rel="noopener" href="{{url_for('viewer',name=key+'/assignments.npy')}}">排列 NPY</a>{% endif %}
+{% if r.error %}<p>{{r.error}}</p>{% endif %}</article>{% else %}<p>此处会显示保存到 data 的实验结果。</p>{% endfor %}</div></section>
+<section id="run"><h2>运行实验 {{hint("新实验使用下方素材和参数。重新渲染或评测会使用已有实验保存的排列。")}}</h2><form method="post" action="/run">{{csrf()}}
+<fieldset class="inputs"><legend>实验素材 {{hint("预览显示完整输入。运行时原图会按目标比例居中裁剪。")}}</legend>
+{{picker('source','原图',sources,selected or 'sunflower','sources')}}{{picker('target','目标 GIF',targets,'nailong-laugh','targets')}}</fieldset>
+<fieldset><legend>求解参数 {{hint("边长为 0 时保留目标原生尺寸。种子控制随机过程，移动权重越高越倾向短距离，优化轮数控制局部改进次数。")}}</legend><label>求解器 {{select('solver',solvers,'multiscale')}}</label><label>边长（0 为原生尺寸） <input type="number" min="0" name="side" value="32" required></label><label>目标帧数 <input type="number" min="1" name="frames" value="8" required></label>
+<label>方形目标取景 {{select('crop',['top','center'],'top')}}</label><label>种子 <input name="seed" type="number" min="0" value="12345"></label><label>移动权重 <input name="motion_weight" type="number" min="0" step="any" value="0.1"></label><label>优化轮数 <input name="sweeps" type="number" min="0" value="8"></label><label><input type="checkbox" name="close_loop" checked> 求解时考虑首尾衔接</label></fieldset>
+<fieldset><legend>动画与已有实验 {{hint("选一份已有排列，再选动画即可重新渲染。重新评测会更新所选实验的成绩。")}}</legend><label>动画 {{select('animation',animations,'soft')}}</label><label>已有排列 <select name="parent"><option value="">请选择</option>{% for p in parents %}<option>{{p}}</option>{% endfor %}</select></label></fieldset>
+<button name="action" value="all">运行全部阶段</button>{{hint('依次求解、渲染、导出 GIF 并调用 benchmark 评测。')}}<button name="action" value="solve">只求解</button>{{hint('只计算和保存像素排列，之后可比较不同动画。')}}<button name="action" value="render">用所选排列渲染</button>{{hint('复用所选实验的排列，生成新的笑动作和往返 GIF。')}}<button name="action" value="evaluate">重新评测所选排列</button>{{hint('使用当前 benchmark 重新计算所选实验的得分和汇总。')}}</form>
+<aside class="taskbox"><h3>任务进度 {{hint("队列逐项执行。当前阶段自动高亮，失败原因会显示在对应任务下方。")}}</h3><div id="tasks" aria-live="polite">{% include "tasks.html" %}</div></aside></section>
+<section id="scores"><h2>性能汇总 {{hint("每行显示同条件、共同样例上的平均值。箭头表示更优的方向。")}}</h2><p>同条件求解器在共同样例上的平均值。点击表头上方的筛选项缩小范围。</p>
+<div id="filters"></div><div class="scroll"><table id="averages"><thead><tr>{% for h in ['目标','边长（0 为原生）','目标帧数','算法','共同样例数','SSIM ↑','RGB MSE ↓','累计移动 px ↓','求解 s','种子','裁剪','权重','优化轮数','闭环'] %}<th>{{h}}</th>{% endfor %}</tr></thead><tbody>{% for a in averages %}<tr>{% for k in ['target','side','frames','solver','samples','ssim','rgb_mse','cumulative_mean_move_pixels','solve_seconds','seed','crop','motion_weight','sweeps','close_loop'] %}<td>{{a[k][:12]}}</td>{% endfor %}</tr>{% endfor %}</tbody></table></div>
+{% if averages %}<p><a target="_blank" rel="noopener" href="/view/summaries/per_case.csv">每个样例 CSV</a> · <a target="_blank" rel="noopener" href="/view/summaries/averages.csv">平均性能 CSV</a></p>{% endif %}</section>
+<section id="assets"><h2>素材与算法 {{hint("将文件拖到对应入口，填写唯一标识后上传。算法需符合项目的单文件接口。")}}</h2><div class="grid">{% for kind,label,accept in [('sources','原图','image/*'),('targets','目标 GIF','.gif'),('solvers','求解器','.py'),('animations','动画算法','.py')] %}
+<form method="post" action="/upload/{{kind}}" enctype="multipart/form-data">{{csrf()}}<h3>{{label}}</h3><label>标识 <input name="name" required pattern="[a-z][a-z0-9_\-]{0,47}"></label><label class="drop"><strong>选择文件</strong><span>或拖放一个文件到这里</span><input type="file" name="file" accept="{{accept}}" required aria-label="选择{{label}}文件"></label>
+{% if accept=='.py' %}<label><input type="checkbox" name="trusted" value="yes" required> 我信任此 Python 文件，运行时将执行其代码</label>{% endif %}<button>上传{{label}}</button></form>{% endfor %}</div>
+{% for title,collection in [('原图',sources),('目标 GIF',targets)] %}<h3>{{title}}</h3>{% for id,path in collection.items() %}<a target="_blank" rel="noopener" href="/files/{{'sources' if title=='原图' else 'targets'}}/{{id}}/{{path.name}}">{{id}}</a> {% endfor %}{% endfor %}</section>
+</main><script defer src="{{url_for('static',filename='workbench.js')}}"></script>
+<script>
+const cards=[...document.querySelectorAll('#samples article')];
+document.querySelector('#compare').onclick=()=>{
+ const selected=cards.filter(card=>card.querySelector('.compare:checked'));
+ const msg=document.querySelector('#message');
+ if(selected.length!==2){msg.textContent='请选择两项带 GIF 的实验';return}
+ msg.textContent=''; const t=Date.now();
+ cards.forEach(card=>{card.hidden=!selected.includes(card);if(!card.hidden){
+   const img=card.querySelector('img.playback');img.src=img.src.split('?')[0]+'?play='+t;
+ }});
+};
+document.querySelector('#reset').onclick=()=>{cards.forEach(c=>{c.hidden=false;const cb=c.querySelector('.compare');if(cb)cb.checked=false});document.querySelector('#message').textContent=''};
+const rows=[...document.querySelectorAll('#averages tbody tr')], filters=[];
+for(const [i,title] of ['目标','边长','帧数','算法'].entries()){
+ const label=document.createElement('label'),s=document.createElement('select'); label.append(title,s);
+ s.add(new Option('全部','')); for(const v of new Set(rows.map(r=>r.cells[i].textContent)))s.add(new Option(v,v));
+ filters.push(s);s.onchange=()=>rows.forEach(r=>r.hidden=filters.some((f,j)=>f.value&&f.value!==r.cells[j].textContent));
+ document.querySelector('#filters').append(label);
+}
+</script></html>

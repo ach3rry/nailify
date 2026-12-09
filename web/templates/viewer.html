@@ -1,0 +1,8 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{name.split('/')[-1]}} · Nailify</title><link rel="stylesheet" href="{{url_for('static',filename='style.css')}}">
+<header class="mast"><a class="brand" href="/">Nailify</a><span>实验数据</span></header><main><section>
+<h1>{{name.split('/')[-1]}}</h1><p class="filepath">{{name}}</p>
+{% if document is defined %}<pre>{{document}}</pre>{% else %}
+{% if shape is defined %}<form method="get"><p>{{shape[0]}} 帧 × {{shape[1]}} 个像素 · {{dtype}} · 像素编号从 0 开始，按行排列。</p><label>查看第 <input name="frame" type="number" min="1" max="{{shape[0]}}" value="{{frame}}"> 帧</label><button>查看</button></form>{% endif %}
+<div class="scroll"><table><thead><tr>{% for c in columns %}<th>{{c}}</th>{% endfor %}</tr></thead><tbody>{% for row in rows %}<tr>{% for c in row %}<td>{{c}}</td>{% endfor %}</tr>{% endfor %}</tbody></table></div>
+<nav>{% if page>1 %}<a href="?frame={{frame}}&page={{page-1}}">上一页</a>{% endif %}第 {{page}} 页{% if more %}<a href="?frame={{frame}}&page={{page+1}}">下一页</a>{% endif %}</nav>{% endif %}
+</section></main></html>

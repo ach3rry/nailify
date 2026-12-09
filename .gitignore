@@ -1,0 +1,21 @@
+__pycache__/
+.venv/
+.nailify-deps/
+.benchmark*/
+results/
+# Track the two example inputs and one reproducible run; all other experiments are local.
+data/sources/*
+!data/sources/sunflower/
+data/sources/sunflower/*
+!data/sources/sunflower/original.jpg
+!data/sources/sunflower/multiscale__soft/
+data/sources/sunflower/multiscale__soft/*
+!data/sources/sunflower/multiscale__soft/nailong-laugh__32__8f__c336612476/
+data/targets/*
+!data/targets/nailong-laugh/
+data/targets/nailong-laugh/*
+!data/targets/nailong-laugh/original.gif
+data/summaries/*.csv
+/*.gif
+/*.docx
+docs/course/*.docx
