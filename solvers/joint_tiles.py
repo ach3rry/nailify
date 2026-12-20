@@ -1,11 +1,12 @@
 """跨尺度联合指派。先在全图间隔采样的子网格中分配颜色，再用错位小块细调。
 
-工作台将 RGB 均方误差和位移分别按 255² 和画面对角线归一化。
+两个入口将 RGB 均方误差和位移分别按 255² 和画面对角线归一化。
 设 d 为归一化位移，首帧移动代价为 0.4d，帧间为 d + 8d⁴，
 统一乘以 motion_weight。前两轮用 12×12 块，后续用 8×8 块。
 细调时根据相邻帧中四邻域的平均移动预测落点，额外计入
 0.4 × motion_weight × 预测偏差距离 / 画面对角线。
-close_loop 额外计入尾帧到首帧。基准入口沿用原四次距离目标。
+close_loop 额外计入尾帧到首帧。基准入口默认开环、权重 0.1、八轮、
+单线程。proximity 仅用于外部评分。edge_weight 可提高轮廓位置的颜色权重。
 沿用上一帧初始化，sweeps 控制随后交替扫描的次数。每块条件最优，
 跨块和跨帧仅求近似解。算法确定性运行，无需 seed。
 """
@@ -39,18 +40,17 @@ def solve(source, targets, config):
     if isinstance(config, dict) and source.shape[0] * source.shape[1] > 256:
         with ThreadPoolExecutor(max_workers=6) as pool:
             return _solve(source, targets, config, pool)
-    return _solve(source, targets, config, None)
+    options = config if isinstance(config, dict) else {}
+    return _solve(source, targets, options, None)
 
 
-def _solve(source, targets, config, pool):
-    workbench = isinstance(config, dict)
-    if workbench:
-        weight = config.get("motion_weight", 0.1)
-        sweeps = config.get("sweeps", 8)
-        loop = config.get("close_loop", False)
-    else:
-        weight = config.proximity ** 2
-        sweeps, loop = 8, False
+def _solve(source, targets, config, pool, *, coarse=True, predict_motion=True):
+    weight = config.get("motion_weight", 0.1)
+    sweeps = config.get("sweeps", 8)
+    loop = config.get("close_loop", False)
+    edge_weight = config.get("edge_weight", 0.0)
+    if not np.isfinite(edge_weight) or edge_weight < 0:
+        raise ValueError("轮廓权重必须有限且非负")
     if not np.isfinite(weight) or weight < 0 or sweeps < 0:
         raise ValueError("运动权重必须有限且非负，扫描次数必须非负")
     h, w = source.shape[:2]
@@ -64,6 +64,11 @@ def _solve(source, targets, config, pool):
     assignment = np.empty((frames, n), dtype=np.intp)
     seats = np.empty_like(assignment)
     kernel = np.array([[0, 1, 0], [1, 0, 1], [0, 1, 0]])[:, :, None] / 4
+    if edge_weight:
+        # 用目标与相邻像素的颜色差定位轮廓，避免让求解结果反过来改变权重。
+        local = correlate(goals.reshape(frames, h, w, 3), kernel[None], mode="nearest")
+        contrast = np.abs(goals - local.reshape(goals.shape)).mean(axis=2)
+        importance = 1 + edge_weight * np.minimum(contrast / 32, 1)
 
     def predict(neighbor, current):
         # 固定本次扫描前的轨迹，避免后处理的块受扫描顺序影响。
@@ -82,19 +87,18 @@ def _solve(source, targets, config, pool):
             if loop and frames > 1 and t in (0, frames - 1):
                 neighbors.append(seats[frames - 1 - t])
         predictions = []
-        if workbench and side == 8 and weight:
+        if predict_motion and side == 8 and weight:
             predictions = [predict(other, seats[t]) for other in neighbors if other is not home]
         def costs(dest):
             ids = assignment[t, dest]
             pos = points[dest]
             cost = 255 * cdist(goals[t, dest], colors[ids], "sqeuclidean")
+            if edge_weight:
+                cost *= importance[t, dest, None]
             for neighbor in neighbors:
-                if workbench:
-                    d = cdist(pos, points[neighbor[ids]]) / diagonal
-                    penalty = 0.4 * d if neighbor is home else d + 8 * np.square(np.square(d))
-                    cost += weight * (3 * 255 ** 3) * penalty
-                else:
-                    cost += weight * cdist(pos, points[neighbor[ids]], "sqeuclidean") ** 2
+                d = cdist(pos, points[neighbor[ids]]) / diagonal
+                penalty = 0.4 * d if neighbor is home else d + 8 * np.square(np.square(d))
+                cost += weight * (3 * 255 ** 3) * penalty
             for predicted in predictions:
                 cost += (0.4 * weight * 3 * 255 ** 3 / diagonal) * cdist(pos, predicted[ids])
             return cost
@@ -124,7 +128,7 @@ def _solve(source, targets, config, pool):
     for t in range(frames):
         assignment[t] = home if t == 0 else assignment[t - 1]
         seats[t] = home if t == 0 else seats[t - 1]
-        if workbench and n > 256:
+        if coarse and n > 256:
             update(t, None, initializing=True)
         update(t, (0, 0), initializing=True)
         if n > 256:
@@ -135,7 +139,7 @@ def _solve(source, targets, config, pool):
     for step in range(sweeps):
         changed = False
         order = range(frames) if step % 2 else reversed(range(frames))
-        side = 8 if workbench and step >= 2 else 12
+        side = 8 if step >= 2 else 12
         shift = tuple(v * (side // 2) for v in shifts[step % len(shifts)])
         for t in order:
             changed |= update(t, shift, side)
