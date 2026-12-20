@@ -1,6 +1,9 @@
-"""错位分块联合指派。最小化 255 倍 RGB 平方误差与相邻位置四次距离的加权和。
+"""跨尺度联合指派。先在全图间隔采样的子网格中分配颜色，再用错位小块细调。
 
-motion_weight=0.1 对应基准系数 13²，close_loop 额外计入尾帧到首帧。
+工作台将 RGB 均方误差和位移分别按 255² 和画面对角线归一化。
+设 d 为归一化位移，首帧移动代价为 0.5d，帧间为 d + 8d⁴，
+统一乘以 motion_weight。前四轮用 12×12 块，后续用 8×8 块。
+close_loop 额外计入尾帧到首帧。基准入口沿用原四次距离目标。
 沿用上一帧初始化，sweeps 控制随后交替扫描的次数。每块条件最优，
 跨块和跨帧仅求近似解。算法确定性运行，无需 seed。
 """
@@ -9,19 +12,27 @@ from scipy.optimize import linear_sum_assignment
 from scipy.spatial.distance import cdist
 
 
-def _tiles(grid, dy, dx):
+def _coarse(grid):
+    sy, sx = ((size + 11) // 12 for size in grid.shape)
+    for y in range(sy):
+        for x in range(sx):
+            yield grid[y::sy, x::sx].ravel()
+
+
+def _tiles(grid, dy, dx, side):
     h, w = grid.shape
     if grid.size <= 256:
         yield grid.ravel()
         return
-    for y in range(-dy, h, 12):
-        for x in range(-dx, w, 12):
-            yield grid[max(0, y):y + 12, max(0, x):x + 12].ravel()
+    for y in range(-dy, h, side):
+        for x in range(-dx, w, side):
+            yield grid[max(0, y):y + side, max(0, x):x + side].ravel()
 
 
 def solve(source, targets, config):
-    if isinstance(config, dict):
-        weight = 1690 * config.get("motion_weight", 0.1)
+    workbench = isinstance(config, dict)
+    if workbench:
+        weight = config.get("motion_weight", 0.1)
         sweeps = config.get("sweeps", 8)
         loop = config.get("close_loop", False)
     else:
@@ -30,6 +41,7 @@ def solve(source, targets, config):
     if not np.isfinite(weight) or weight < 0 or sweeps < 0:
         raise ValueError("运动权重必须有限且非负，扫描次数必须非负")
     h, w = source.shape[:2]
+    diagonal = np.hypot(h, w)
     n, frames = h * w, len(targets)
     home = np.arange(n)
     grid = home.reshape(h, w)
@@ -39,7 +51,7 @@ def solve(source, targets, config):
     assignment = np.empty((frames, n), dtype=np.intp)
     seats = np.empty_like(assignment)
 
-    def update(t, shift, initializing=False):
+    def update(t, shift, side=12, initializing=False):
         neighbors = [home if t == 0 else seats[t - 1]]
         if not initializing:
             if t + 1 < frames:
@@ -47,12 +59,17 @@ def solve(source, targets, config):
             if loop and frames > 1 and t in (0, frames - 1):
                 neighbors.append(seats[frames - 1 - t])
         changed = False
-        for dest in _tiles(grid, *shift):
+        for dest in (_coarse(grid) if shift is None else _tiles(grid, *shift, side)):
             ids = assignment[t, dest]
             pos = points[dest]
             cost = 255 * cdist(goals[t, dest], colors[ids], "sqeuclidean")
             for neighbor in neighbors:
-                cost += weight * cdist(pos, points[neighbor[ids]], "sqeuclidean") ** 2
+                if workbench:
+                    d = cdist(pos, points[neighbor[ids]]) / diagonal
+                    penalty = 0.5 * d if neighbor is home else d + 8 * np.square(np.square(d))
+                    cost += weight * (3 * 255 ** 3) * penalty
+                else:
+                    cost += weight * cdist(pos, points[neighbor[ids]], "sqeuclidean") ** 2
             rows, cols = linear_sum_assignment(cost)
             # 等价解保留当前身份，避免重复颜色引起无收益的重排。
             if cost[rows, cols].sum() < cost.trace():
@@ -64,17 +81,21 @@ def solve(source, targets, config):
     for t in range(frames):
         assignment[t] = home if t == 0 else assignment[t - 1]
         seats[t] = home if t == 0 else seats[t - 1]
+        if workbench and n > 256:
+            update(t, None, initializing=True)
         update(t, (0, 0), initializing=True)
         if n > 256:
             update(t, (6, 6), initializing=True)
 
-    shifts = [(6, 6), (0, 6), (6, 0), (0, 0)] if n > 256 else [(0, 0)]
+    shifts = [(1, 1), (0, 1), (1, 0), (0, 0)] if n > 256 else [(0, 0)]
     idle = 0
     for step in range(sweeps):
         changed = False
         order = range(frames) if step % 2 else reversed(range(frames))
+        side = 8 if workbench and step >= 4 else 12
+        shift = tuple(v * (side // 2) for v in shifts[step % len(shifts)])
         for t in order:
-            changed |= update(t, shifts[step % len(shifts)])
+            changed |= update(t, shift, side)
         idle = 0 if changed else idle + 1
         if idle == len(shifts):
             break
