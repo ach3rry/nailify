@@ -3,6 +3,8 @@
 动作按原时间轴每 20 毫秒采样，往返两端各加 1800 毫秒变形及 160 毫秒停留。
 只在渲染时混色，求解器的排列保持不变。
 """
+from concurrent.futures import ThreadPoolExecutor
+
 import numpy as np
 from PIL import Image
 from scipy.interpolate import PchipInterpolator
@@ -40,25 +42,30 @@ def render(source, assignments, durations):
             [-int(durations[-1]), *times, total + int(durations[0])],
             np.stack([before, *seats, after, following]), axis=0)
         count = max(1, total // 20)
-        for k in range(count):
+        def sample(k):
             t = k * total // count
             frame = paint(curve(t))
             if 0 < t < total - 7:
                 # 在同一条轨迹上取短曝光，减少快速运动时的亮度突变。
                 edges = Image.blend(paint(curve(t - 7)), paint(curve(t + 7)), 0.5)
                 frame = Image.blend(frame, edges, 0.5)
-            yield frame, (k + 1) * total // count - t
+            return frame, (k + 1) * total // count - t
+
+        return pool.map(sample, range(count))
 
     def travel(start, end):
-        for k in range(90):
+        def sample(k):
             u = k / 90
-            yield paint(start + u * u * (3 - 2 * u) * (end - start)), 20
+            return paint(start + u * u * (3 - 2 * u) * (end - start)), 20
+
+        return pool.map(sample, range(90))
 
     def clip(pairs):
         images, delays = zip(*pairs)
         return list(images), list(delays)
 
     still = (Image.fromarray(source), 160)
-    trip = [still, *travel(points, seats[0]), *action(False),
-            *travel(seats[-1], points), still]
-    return {"laugh": clip(action(True)), "roundtrip": clip(trip)}
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        trip = [still, *travel(points, seats[0]), *action(False),
+                *travel(seats[-1], points), still]
+        return {"laugh": clip(action(True)), "roundtrip": clip(trip)}

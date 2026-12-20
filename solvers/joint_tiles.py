@@ -9,6 +9,8 @@ close_loop 额外计入尾帧到首帧。基准入口沿用原四次距离目标
 沿用上一帧初始化，sweeps 控制随后交替扫描的次数。每块条件最优，
 跨块和跨帧仅求近似解。算法确定性运行，无需 seed。
 """
+from concurrent.futures import ThreadPoolExecutor
+
 import numpy as np
 from scipy.ndimage import correlate
 from scipy.optimize import linear_sum_assignment
@@ -33,6 +35,14 @@ def _tiles(grid, dy, dx, side):
 
 
 def solve(source, targets, config):
+    # 基准入口保持单线程。工作台仅并行处理同一轮内互不重叠的块。
+    if isinstance(config, dict) and source.shape[0] * source.shape[1] > 256:
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            return _solve(source, targets, config, pool)
+    return _solve(source, targets, config, None)
+
+
+def _solve(source, targets, config, pool):
     workbench = isinstance(config, dict)
     if workbench:
         weight = config.get("motion_weight", 0.1)
@@ -74,8 +84,7 @@ def solve(source, targets, config):
         predictions = []
         if workbench and side == 8 and weight:
             predictions = [predict(other, seats[t]) for other in neighbors if other is not home]
-        changed = False
-        for dest in (_coarse(grid) if shift is None else _tiles(grid, *shift, side)):
+        def costs(dest):
             ids = assignment[t, dest]
             pos = points[dest]
             cost = 255 * cdist(goals[t, dest], colors[ids], "sqeuclidean")
@@ -88,11 +97,27 @@ def solve(source, targets, config):
                     cost += weight * cdist(pos, points[neighbor[ids]], "sqeuclidean") ** 2
             for predicted in predictions:
                 cost += (0.4 * weight * 3 * 255 ** 3 / diagonal) * cdist(pos, predicted[ids])
+            return cost
+
+        def match(cost):
             rows, cols = linear_sum_assignment(cost)
             # 等价解保留当前身份，避免重复颜色引起无收益的重排。
             if cost[rows, cols].sum() < cost.trace():
-                assignment[t, dest] = ids[cols]
-                seats[t, ids[cols]] = dest
+                return cols
+            return None
+
+        changed = False
+        blocks = _coarse(grid) if shift is None else _tiles(grid, *shift, side)
+        pending = []
+        for dest in blocks:
+            cost = costs(dest)
+            pending.append((dest, pool.submit(match, cost) if pool else match(cost)))
+        for dest, result in pending:
+            cols = result.result() if pool else result
+            if cols is not None:
+                moved = assignment[t, dest[cols]]
+                assignment[t, dest] = moved
+                seats[t, moved] = dest
                 changed = True
         return changed
 
